@@ -1,0 +1,10 @@
+name: PHILM-mac
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      # Conda runs pip from this file's directory. Install PHILM and its dependencies together.
+      - ..

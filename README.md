@@ -4,7 +4,7 @@ PHILM (Phage-Host Interaction Learning from Metagenomic profiles) learns to pred
 
 ![PHILM workflow](img/Figure1.jpg)
 
-## Install on Linux
+## Installation
 
 Clone the repository and run the commands from the checkout root.
 
@@ -15,7 +15,9 @@ cd PHILM
 
 With Miniforge or conda, choose the environment for your hardware. Environment creation installs PHILM, the matching PyTorch build, and all runtime dependencies.
 
-**CPU**
+Use `--name PHILM-v1` with `conda env create` and activate `PHILM-v1` if the environment name is already in use. If conda asks for a format for `environment.cpu.yml` or `environment.mac.yml`, add `--format environment-yaml`.
+
+### Linux CPU
 
 ```bash
 conda env create --file env/environment.cpu.yml
@@ -23,7 +25,9 @@ conda activate PHILM-cpu
 philm --version
 ```
 
-**NVIDIA GPU with a CUDA 12.1-compatible driver**
+### Linux NVIDIA GPU
+
+Use a driver compatible with CUDA 12.1.
 
 ```bash
 conda env create --file env/environment.yml
@@ -31,13 +35,23 @@ conda activate PHILM
 philm --version
 ```
 
-Use `--name PHILM-v1` with `conda env create` and activate `PHILM-v1` if the environment name is already in use. If conda asks for a format for `environment.cpu.yml`, add `--format environment-yaml`.
+### Apple Silicon macOS
 
-In an existing Python 3.10–3.12 environment, `python -m pip install -r env/requirements.cpu.txt` installs the CPU build, and `python -m pip install -r env/requirements.gpu-cu121.txt` installs the CUDA 12.1 build. If a compatible PyTorch build is already installed, use `python -m pip install .`.
+Use a native arm64 Miniforge or conda installation.
 
-By default, PHILM uses the first visible CUDA device when available, then Apple Metal (MPS) when available, then CPU. Pass `--device cpu` or `--device cuda:0` to select a device explicitly. Apple Silicon installation is documented on the [macos branch](https://github.com/YiyanYang0728/PHILM/tree/macos).
+```bash
+conda env create --file env/environment.mac.yml
+conda activate PHILM-mac
+philm --version
+```
+
+### Install with pip
+
+In an existing Python 3.10–3.12 environment, `python -m pip install -r env/requirements.cpu.txt` installs the CPU build, and `python -m pip install -r env/requirements.gpu-cu121.txt` installs the CUDA 12.1 build. On Apple Silicon or in an environment with a compatible PyTorch build already installed, use `python -m pip install .`.
 
 ## Run an analysis
+
+The same `philm` commands work with all three recipes. By default, PHILM tries CUDA, then Apple Metal (MPS), then CPU. Pass `--device cpu`, `--device cuda:0`, or `--device mps` to select a device explicitly.
 
 Supply two tab-separated abundance tables with features as rows and sample IDs as column headers. Put the feature IDs in the first column. PHILM aligns the samples by ID, so the columns can appear in different orders. You can generate cross-kingdom abundance profiles with tools such as [sylph](https://github.com/bluenote-1577/sylph) or [phanta](https://github.com/bhattlab/phanta). Example profiles are available in [the Zenodo example archive](https://zenodo.org/records/21269560/files/example.zip).
 
@@ -134,6 +148,12 @@ The smoke tests use tiny synthetic abundance tables and run on CPU. On a GPU nod
 
 ```bash
 PHILM_TEST_CUDA=1 python -m pytest -k cuda
+```
+
+On Apple Silicon with MPS available, run the same workflow smoke test on Apple Metal.
+
+```bash
+PHILM_TEST_MPS=1 python -m pytest -k mps
 ```
 
 ## License and citation

@@ -15,7 +15,7 @@
 **PHILM** is a deep learning framework designed to predict phage-host interactions (PHIs) directly from metagenomic profiles.
 In this tutorial, we will teach you how to use PHILM step by step and reproduce the analysis of 7,016 healthy human stool samples reported in [our paper](https://www.biorxiv.org/content/10.1101/2025.05.26.656232v2.full).
 
-Please follow the PHILM installation instructions on [GitHub](https://github.com/YiyanYang0728/PHILM). **Note**: Select the version that matches your Linux GPU, Linux CPU, or macOS system. In this tutorial, we use the Linux GPU-supported PHILM version.
+Choose the conda recipe for your system. The commands below auto-select the device. [PHILM installation instructions](https://github.com/YiyanYang0728/PHILM#installation)
 
 ## Usage
 
@@ -23,7 +23,7 @@ From the directory containing the paired abundance profiles, run preprocessing, 
 
 ```bash
 philm run --bact-arc raw_data/Bact_arc_profile.tsv \
-    --phage raw_data/Phage_profile.tsv --outdir analysis --device cuda:0
+    --phage raw_data/Phage_profile.tsv --outdir analysis
 ```
 
 Choose a new output directory. The run creates `analysis/data/`, `analysis/checkpoints/`, and `analysis/results/`. Add `--eval-split all` to evaluate the training and validation splits as well as the test split. Add `--permutations 100 --q-threshold 0.05` for permutation-based significance testing. Use `--device cpu` to run on CPU.
@@ -117,7 +117,7 @@ The outputs are placed in the `data/` folder, which contains multiple files. The
 PHILM uses paired phage profiles as input and predicts the corresponding prokaryotic profiles. Train a model using the split matrices from Step 1.
 
 ```bash
-philm train --data-dir data --outdir . --device cuda:0
+philm train --data-dir data --outdir .
 ```
 
 The defaults are a batch size of 512, an early-stopping patience of 20 epochs, and up to 8,000 epochs in each of 10 Optuna trials. Use `philm train --help` to see the available settings. Training on the full dataset can take several hours on a GPU.

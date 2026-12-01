@@ -60,7 +60,14 @@ def test_installed_cli_help_and_errors(cli):
     assert "either --data-dir or both --bact-arc and --phage" in result.stderr
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"] if os.environ.get("PHILM_TEST_CUDA") == "1" else ["cpu"])
+SMOKE_TEST_DEVICES = ["cpu"]
+if os.environ.get("PHILM_TEST_CUDA") == "1":
+    SMOKE_TEST_DEVICES.append("cuda:0")
+if os.environ.get("PHILM_TEST_MPS") == "1":
+    SMOKE_TEST_DEVICES.append("mps")
+
+
+@pytest.mark.parametrize("device", SMOKE_TEST_DEVICES)
 def test_run_from_raw_profiles(cli, profiles, tmp_path, device):
     out = tmp_path / "run with spaces [test]"
     options = ("--outdir", out, "--epochs", 1, "--trials", 1, "--device", device)
