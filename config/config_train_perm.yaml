@@ -1,7 +1,8 @@
 # Fixed-parameter PHILM null-permutation training config.
-# Place this file in config/config_train_permutation.yaml and run from the repo root:
-#   python model/train_permutation.py -c config/config_train_permutation.yaml --perm-id 0
-# For 100 HPC array jobs, pass --perm-id ${SLURM_ARRAY_TASK_ID}.
+# For custom fixed-parameter training, set hidden_size, learning_rate, and
+# weight_decay under model, then run:
+#   philm permute --config config/config_train_perm.yaml --perm-id 0
+# Use philm permute --count for the standard workflow without YAML editing.
 
 data:
   train_X: data/Phage_train.tsv

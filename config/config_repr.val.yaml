@@ -3,5 +3,4 @@ data:
 output_prefix: results/PHILM_val
 model:
   path: results/PHILM_best_model.pth
-  output_dim: #OUTDIM#
   batch_size: 512

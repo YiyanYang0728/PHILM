@@ -48,7 +48,7 @@ class MLP_NODE(nn.Module):
         x = x.to(dtype=self.fc1.weight.dtype)
         repr1 = self.fc1(x)
         return repr1
-    
+
     def get_repr2(self, x):
         x = x.to(dtype=self.fc1.weight.dtype)
         x = torch.flatten(x, 1)  # Flatten the input tensor except for the batch dimension

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "philm"
+dynamic = ["version"]
+description = "Phage-Host Interaction Learning from Metagenomic profiles"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+license-files = ["LICENSE"]
+authors = [{ name = "Yiyan Yang" }]
+dependencies = [
+    "numpy>=1.26,<2",
+    "pandas>=2.2,<3",
+    "scipy>=1.14,<2",
+    "scikit-learn>=1.5,<2",
+    "PyYAML>=6,<7",
+    "optuna>=4,<5",
+    "torch>=2.4,<3",
+    "torchdiffeq>=0.2,<0.3",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Repository = "https://github.com/YiyanYang0728/PHILM"
+Issues = "https://github.com/YiyanYang0728/PHILM/issues"
+
+[project.scripts]
+philm = "philm.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "philm.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

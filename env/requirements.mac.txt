@@ -1,2 +1,2 @@
-torch>=2.4,<3.0
--r requirements.txt
+# Run from the PHILM checkout root: python -m pip install -r <this file>
+.

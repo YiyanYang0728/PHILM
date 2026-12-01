@@ -35,7 +35,7 @@ def spearman_corr(x, y):
     """
     x_rank = _get_ranks(x)
     y_rank = _get_ranks(y)
-    
+
     n = x.size(0)
     upper = 6 * torch.sum((x_rank - y_rank).pow(2))
     down = n * (n ** 2 - 1.0)
@@ -63,7 +63,7 @@ def rsquared_list(pred, true):
     true = true.cpu().numpy()
     n_samples = pred.shape[0]
     r2_scores = np.zeros(n_samples)
-    
+
     for i in range(n_samples):
         r2_scores[i] = r2_score(true[i], pred[i])
     return r2_scores
@@ -73,6 +73,8 @@ def cos_sim_list(pred, true):
     return cos_sim_lst
 
 def pearson_corr_list(pred, true):
+    if pred.shape[1] < 2:
+        return [float("nan")] * pred.shape[0]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     pcc_list = []
@@ -82,6 +84,8 @@ def pearson_corr_list(pred, true):
     return pcc_list
 
 def r2score_list(pred, true):
+    if pred.shape[1] < 2:
+        return [float("nan")] * pred.shape[0]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     r2_list = []
@@ -99,6 +103,8 @@ def ft_cos_sim_list(pred, true):
     return cos_sim_lst
 
 def ft_pearson_corr_list(pred, true):
+    if pred.shape[0] < 2:
+        return [float("nan")] * pred.shape[1]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     pcc_list = []
@@ -108,6 +114,8 @@ def ft_pearson_corr_list(pred, true):
     return pcc_list
 
 def ft_r2score_list(pred, true):
+    if pred.shape[0] < 2:
+        return [float("nan")] * pred.shape[1]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     r2_list = []
