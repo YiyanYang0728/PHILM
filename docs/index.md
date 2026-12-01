@@ -19,35 +19,18 @@ Please follow the PHILM installation instructions on [GitHub](https://github.com
 
 ## Usage
 
-After installation, PHILM provides several command-line tools for data preparation, model training, evaluation, interaction inference, permutation-based significance testing, and more.
+From the directory containing the paired abundance profiles, run preprocessing, training, evaluation, and interaction inference with one command.
 
-Available commands are listed below:
+```bash
+philm run --bact-arc raw_data/Bact_arc_profile.tsv \
+    --phage raw_data/Phage_profile.tsv --outdir analysis --device cuda:0
+```
 
-| Command             | Purpose                                                                                             |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `philm-split`       | Split paired prokaryotic and phage abundance profiles into training, validation, and test datasets. |
-| `philm-train`       | Train a PHILM model using a YAML configuration file.                                                |
-| `philm-evaluate`    | Evaluate a trained PHILM model and generate prediction results.                                     |
-| `philm-summarize`   | Summarize prediction performance metrics from PHILM output files.                                   |
-| `philm-interaction` | Infer phage-prokaryote interaction scores from a trained PHILM model.                               |
-| `philm-permutate`   | (Optional) Train PHILM models on permuted datasets for null-model construction.                     |
-| `philm-pval`        | (Optional) Calculate empirical p-values and adjusted p-values from permutation-based null results.  |
-| `philm-repr`        | (Optional) Extract PHILM-derived latent representations from a trained model.                       |
-
-To predict phage-host interactions, we will use the following commands in order: `philm-split`, `philm-train`, `philm-evaluate`, `philm-summarize`, `philm-interaction`, `philm-permutate`, and `philm-pval`.
+Choose a new output directory. The run creates `analysis/data/`, `analysis/checkpoints/`, and `analysis/results/`. Add `--eval-split all` to evaluate the training and validation splits as well as the test split. Add `--permutations 100 --q-threshold 0.05` for permutation-based significance testing. Use `--device cpu` to run on CPU.
 
 ## Tutorial
 
-**Workflow:**
-
-| Step | Section |
-| ---- | ------- |
-| Step 1 | [Prepare input files](#step-1-prepare-input-files) |
-| Step 2 | [Train PHILM with phage profiles to predict prokaryotic profiles](#step-2-train-philm-with-phage-profiles-to-predict-prokaryotic-profiles) |
-| Step 3 | [Evaluate the trained model](#step-3-evaluate-the-trained-model) |
-| Step 4 | [Predict phage-host interactions using gradient-based sensitivity analysis](#step-4-predict-phage-host-interactions-using-gradient-based-sensitivity-analysis) |
-| Step 5 | [Estimate permutation-based P-values for PHIs (Optional)](#step-5-estimate-permutation-based-p-values-for-phis-optional) |
-
+The steps below use the individual `philm` subcommands with `data/`, `checkpoints/`, and `results/` under the current working directory. To use outputs from `philm run --outdir analysis`, pass `--data-dir analysis/data` and `--results-dir analysis/results` to the relevant commands.
 
 ### Step 1. Prepare input files
 
@@ -105,70 +88,39 @@ unzip -j raw_data/tutorial_data.zip -d raw_data
 rm raw_data/tutorial_data.zip
 ```
 
-Next, use `philm-split` to split the paired profiles into training, validation, and test datasets and perform normalization:
+Next, use `philm split` to split the paired profiles into training, validation, and test datasets and perform normalization:
 
 ```bash
-philm-split --bact-arc raw_data/Bact_arc_profile.tsv --phage raw_data/Phage_profile.tsv --outdir data
+philm split --bact-arc raw_data/Bact_arc_profile.tsv --phage raw_data/Phage_profile.tsv --outdir data
 ```
 
-The default training:validation:test sample ratio is 8:1:1. You can modify this ratio if necessary. Use `philm-split -h` for more help.
+The default training:validation:test sample ratio is 8:1:1. You can modify this ratio if necessary. Use `philm split -h` for more help.
 
 **Outputs:**
 
-The outputs are placed in the `data/` folder, which contains multiple files. The most important files are `data/<Phage/Bact_arc>_<train/validation/test>.tsv`. These files are tab-delimited and do not include row names or column names. Their dimensions are number of samples (rows) x number of taxa (columns). The taxa names are stored in `data/<Phage/Bact_arc>_feature_names.txt` in the same order as the columns, while the sample names are stored in `data/<train/validation/test>_samples.txt` in the same order as the rows.
+The outputs are placed in the `data/` folder, which contains multiple files. The most important files are `data/<Phage/Bact_arc>_<train/val/test>.tsv`. These files are tab-delimited and do not include row names or column names. Their dimensions are number of samples (rows) x number of taxa (columns). The taxa names are stored in `data/<Phage/Bact_arc>_feature_names.txt` in the same order as the columns, while the sample names are stored in `data/<train/val/test>_samples.txt` in the same order as the rows.
 
-* Raw split data without normalization:
-  `data/<Phage/Bact_arc>_<train/validation/test>_no_clr.tsv`
+* Normalized split data before transformation:
+  `data/<Phage/Bact_arc>_<train/val/test>_no_clr.tsv`
 
-* Normalized split data:
-  `data/<Phage/Bact_arc>_<train/validation/test>.tsv`
+* Transformed split data:
+  `data/<Phage/Bact_arc>_<train/val/test>.tsv`
 
 * Feature names:
   `data/<Phage/Bact_arc>_feature_names.txt`
 
 * Sample names:
-  `data/<train/validation/test>_samples.txt`
+  `data/<train/val/test>_samples.txt`
 
 ### Step 2. Train PHILM with phage profiles to predict prokaryotic profiles
 
-In general, PHILM uses paired phage profiles as input and predicts the corresponding prokaryotic profiles as output.
-`philm-train` accepts a YAML configuration file where you can define input paths and training parameters.
-A typical YAML configuration file has two parts:
-
-```yaml
-data:
-  train_X: data/Phage_train.tsv
-  train_Y: data/Bact_arc_train.tsv
-  val_X: data/Phage_val.tsv
-  val_Y: data/Bact_arc_val.tsv
-model:
-  batch_size: 512 # Batch size
-  patience: 20 # Number of epochs with no improvement after which training will be stopped
-  num_epochs: 8000 # Maximum number of epochs for training
-  n_trials: 10 # Number of trials for choosing the optimal combination of parameters, default=10
-  path: results/PHILM_best_model.pth # Where the best model should be saved
-  para_path: results/PHILM_best_params.yaml # Where the best model's parameters should be saved
-```
-
-`data` records the input paths. Both absolute and relative paths work. `model` sets the training parameters and output paths.
-
-We prepared a template named `src/philm/config/config_train.yaml`, and you can copy it to your working directory. If you use a different output folder for `philm-split`, remember to change the paths in the YAML file. Here, we copy it in the `PHILM/` directory:
+PHILM uses paired phage profiles as input and predicts the corresponding prokaryotic profiles. Train a model using the split matrices from Step 1.
 
 ```bash
-# Copy the template configuration file and customize it
-cp src/philm/config/config_train.yaml my_config_train.yaml
+philm train --data-dir data --outdir . --device cuda:0
 ```
 
-Then, feed this YAML file to `philm-train` to start training:
-
-```bash
-# Run model training
-philm-train -c my_config_train.yaml
-```
-
-**Note**: Training time varies across systems. On a Linux GPU system with data containing > 7,000 samples and > 2,700 species, PHILM typically takes a few hours to finish. It is better to run this job in the background with `nohup philm-train -c my_config_train.yaml &` or submit it as an HPC job.
-
-According to the configuration file, the deep learning model reads 512 samples each time (`batch_size=512`) and either runs for 8,000 epochs if the validation loss keeps dropping (`num_epochs=8000`) or stops early if the validation loss does not improve after 20 epochs (`patience=20`). The model identifies the optimal model by trying 10 different sets of parameters (`n_trials=10`).
+The defaults are a batch size of 512, an early-stopping patience of 20 epochs, and up to 8,000 epochs in each of 10 Optuna trials. Use `philm train --help` to see the available settings. Training on the full dataset can take several hours on a GPU.
 
 For real-time training progress, go to `checkpoints/`, where checkpoint models and logs are saved. Specifically, check `checkpoints/train_0.log` to monitor the training and validation loss in each epoch:
 
@@ -211,39 +163,13 @@ The log first shows the model structure for each trial, followed by the detailed
 
 ### Step 3. Evaluate the trained model
 
-Next, evaluate the trained model on the test data. Likewise, we provide a template YAML file, `src/philm/config/config_test.yaml`. Add the best model's path and parameters to this file:
+Generate predictions and metric summaries from the trained model.
 
 ```bash
-# Prepare the evaluation configuration file by merging the best parameters
-awk '{print "  "$0}' results/PHILM_best_params.yaml \
-    | cat src/philm/config/config_test.yaml - \
-    > my_config_test.yaml
+philm evaluate --data-dir data --results-dir results --split test
 ```
 
-`my_config_test.yaml` should look like this:
-
-```yaml
-data:
-  test_X: data/Phage_test.tsv
-  test_Y: data/Bact_arc_test.tsv
-output_prefix: results/PHILM_predict_test
-model:
-  path: results/PHILM_best_model.pth
-  batch_size: 512
-  hidden_size: <Best model's parameter>
-  learning_rate: <Best model's parameter>
-  weight_decay: <Best model's parameter>
-```
-
-`philm-evaluate` runs the trained model on the test data and generates evaluation outputs using the configured output prefix.
-`philm-summarize` summarizes the evaluation metrics into `results/PHILM_predict_test.ft.metrics`.
-
-```bash
-# Run evaluation on the test dataset
-philm-evaluate -c my_config_test.yaml
-# Summarize metrics
-philm-summarize results/PHILM_predict_test &> results/PHILM_predict_test.ft.metrics
-```
+Use `--split all` to evaluate the training, validation, and test sets. The test summary is written to `results/PHILM_predict_test.ft.metrics`.
 
 A glimpse of `results/PHILM_predict_test.ft.metrics`:
 
@@ -260,43 +186,16 @@ Top 10 pcc mean: 0.91300208489238
 
 The most important metric is `Mean PCC` in `feature-wise metrics`. It calculates the average Pearson correlation coefficient (PCC) of prokaryotic taxa across samples between the predicted and ground truth data.
 
-> **Tip:** Similarly, you can repeat the steps above for the validation and training sets by creating `config_test.val.yaml` and `config_test.train.yaml`, respectively.
-
-```bash
-# Run evaluation on the validation dataset
-awk '{print "  "$0}' results/PHILM_best_params.yaml \
-    | cat src/philm/config/config_test.val.yaml - \
-    > my_config_test.val.yaml
-philm-evaluate -c my_config_test.val.yaml
-philm-summarize results/PHILM_predict_val &> results/PHILM_predict_val.ft.metrics
-# Run evaluation on the training dataset
-awk '{print "  "$0}' results/PHILM_best_params.yaml \
-    | cat src/philm/config/config_test.train.yaml - \
-    > my_config_test.train.yaml
-philm-evaluate -c my_config_test.train.yaml
-philm-summarize results/PHILM_predict_train &> results/PHILM_predict_train.ft.metrics
-```
-
 ### Step 4. Predict phage-host interactions using gradient-based sensitivity analysis
 
 PHILM infers phage-host interactions (PHIs) by measuring how sensitive each predicted prokaryotic abundance is to each phage input. After training, automatic differentiation is used to calculate these sensitivities.
 In short, the gradient-based sensitivity analysis asks: "If I slightly change the abundance of one phage, how much does the model's predicted abundance of one bacterium change?"
 These sensitivities are averaged across samples and normalized within each phage. A high positive score suggests a potential phage-host association.
 
-**Note**: Before inferring PHIs, double-check whether `my_config_test.train.yaml` already exists. If not, run this:
+Infer scores for each phage–prokaryote pair using the training split.
 
 ```bash
-awk '{print "  "$0}' results/PHILM_best_params.yaml \
-    | cat src/philm/config/config_test.train.yaml - \
-    > my_config_test.train.yaml
-```
-
-`philm-interaction` is used to infer sensitivity scores for each phage-prokaryote pair:
-
-```bash
-philm-interaction -c my_config_test.train.yaml --data-dir data --split train \
-    --score-mode gradient --phage-normalize signed_zscore \
-    --out results/PHILM_interactions.tsv
+philm interaction --data-dir data --results-dir results --split train
 ```
 
 `results/PHILM_interactions.tsv` has four columns. Among them, `normalized_score` is the final sensitivity score:
@@ -331,79 +230,19 @@ In this way, we break the sample-level matching between phage profiles and proka
 This step can be very computationally intensive for large sample size.
 **Note**: It is recommended only when formal false discovery rate (FDR) control is required. It is best suited for high-performance computing environments or systems with sufficient CPU resources. For exploratory analyses, users may first apply a heuristic cutoff, such as `normalized_score >= 3.5`, to prioritize candidate PHIs.
 
-To save time, we use 100 instead of 1,000 permutations. To perform 1,000 permutations, change `N=99` to `N=999` when your computational resources allow.
-
-#### Step 5.1. Retrain models using permuted data
+Train and score 100 null models, calculate p-values, and write a filtered table.
 
 ```bash
-# Create a configuration file for training a model on each permuted dataset
-cat src/philm/config/config_train_perm.yaml \
-    <(awk '{print "  "$0}' results/PHILM_best_params.yaml) \
-    > train_perm.yaml
-# Create jobs
-N=99
-seq 0 $N \
-    | awk '{print "philm-permutate -c train_perm.yaml --perm-id "$1}' \
-    > jobs.1.txt
+philm permute --data-dir data --results-dir results --count 100 --q-threshold 0.05
 ```
 
-`jobs.1.txt` contains 100 jobs. Either run the jobs in parallel using multiple CPUs or submit them as multiple jobs on an HPC cluster.
-
-#### Step 5.2. Infer PHIs from permutation-trained models
+For a Slurm array with IDs 0–99, put the first command in the array job. After all array tasks finish successfully, run the other two commands.
 
 ```bash
-# Create configuration files for obtaining sensitivity scores from each model trained on permuted data
-mkdir -p permutation_infer_configs
-for i in $(seq -f "%03g" 0 $N); do
-cat > permutation_infer_configs/config_infer_gradient.perm_${i}.yaml <<EOF
-data:
-  train_X: data/Phage_train.tsv
-  train_Y: data/Bact_arc_train.tsv
-  val_X: data/Phage_val.tsv
-  val_Y: data/Bact_arc_val.tsv
-  test_X: data/Phage_test.tsv
-  test_Y: data/Bact_arc_test.tsv
-
-model:
-  path: results/permutation_null/perm_${i}/PHILM_perm_${i}.pth
-  batch_size: 512
-EOF
-
-awk '$0~/hidden_size/{print "  "$0}' results/PHILM_best_params.yaml \
-    >> permutation_infer_configs/config_infer_gradient.perm_${i}.yaml
-done
-# Create jobs
-> jobs.2.txt
-for f in permutation_infer_configs/config_infer_gradient.perm_*.yaml; do
-    i=$(basename "$f" .yaml | cut -f2 -d. | cut -f2 -d_)
-
-    echo "philm-interaction \
-        -c permutation_infer_configs/config_infer_gradient.perm_${i}.yaml \
-        --data-dir data \
-        --split train \
-        --score-mode gradient \
-        --sort-by none \
-        --phage-normalize signed_zscore \
-        --out results/permutation_null/perm_${i}/PHILM_perm_${i}.raw_gradient.tsv" \
-        >> jobs.2.txt
-done
-```
-
-`jobs.2.txt` also contains 100 jobs. Either run the jobs in parallel using multiple CPUs or submit them as multiple jobs on an HPC cluster.
-
-#### Step 5.3. Calculate empirical p-values and adjusted p-values
-
-`philm-pval` is used to calculate p-values by comparing observed PHI scores and background scores.
-
-```bash
-philm-pval --norm_mode off --observed results/PHILM_interactions.tsv \
-    --perm_glob "results/permutation_null/perm_*/PHILM_perm_*.raw_gradient.tsv" \
+philm permute --data-dir data --results-dir results --perm-id "$SLURM_ARRAY_TASK_ID"
+philm interaction --data-dir data --results-dir results --split train
+philm pval --results-dir results --norm-mode off --q-threshold 0.05 \
     --out results/PHILM_interactions.pvalues.tsv
-# Save only significant PHIs using adjusted p-value < 0.05
-awk -F"\t" 'NR==1 || $5<0.05' \
-    results/PHILM_interactions.pvalues.tsv \
-    | cut -f1,2,3,5 \
-    > results/PHILM_interactions.pvalues.filtered.tsv
 ```
 
 `results/PHILM_interactions.pvalues.tsv` has six columns. Among them, `padj_BH_normalized_score` is the adjusted p-value for FDR control:
@@ -437,4 +276,4 @@ The provided archives include:
 * `PHILM_input_data.7z`: Contains the input files required by PHILM. These files should be placed in the `data/` directory.
 * `PHILM_model_results.7z`: Contains the trained model and prediction metrics, including `PHILM_best_model.pth`, `PHILM_best_params.yaml`, `PHILM_predict_test.ft.metrics`, `PHILM_predict_val.ft.metrics`, and `PHILM_predict_train.ft.metrics`.
 * `PHILM_interactions.7z`: Contains the inferred interaction results, including `PHILM_interactions.tsv`, `PHILM_interactions.pvalues.tsv`, and `PHILM_interactions.pvalues.filtered.tsv`.
-* `perm_<start number-end number>_scores.tsv.7z`: * `perm_<start-end>_scores.tsv.7z`: These archives contain the permutation-derived PHILM scores used for empirical p-value calculation. Because storing all 1,000 permutation results in a single file would be very large, the results were divided into 50 compressed files. After decompressing all `.7z` files, organize the permutation results into the required PHILM directory structure by running: `python organize_perm_files.py --input "perm_*-*_scores.tsv" --outdir permutation_null`. This command will generate files with the following structure: `permutation_null/perm_*/PHILM_perm_*.raw_gradient.tsv`. Before running Step 5.3, move or place the generated `permutation_null/` directory under the `results/` directory.
+* `perm_<start-end>_scores.tsv.7z`: These archives contain the permutation-derived PHILM scores used for empirical p-value calculation. Because storing all 1,000 permutation results in a single file would be very large, the results were divided into 50 compressed files. After decompressing all `.7z` files, organize the permutation results into the required PHILM directory structure by running: `python organize_perm_files.py --input "perm_*-*_scores.tsv" --outdir permutation_null`. This command will generate files with the following structure: `permutation_null/perm_*/PHILM_perm_*.raw_gradient.tsv`. Before running `philm pval`, move or place the generated `permutation_null/` directory under the `results/` directory.

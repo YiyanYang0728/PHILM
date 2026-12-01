@@ -7,14 +7,10 @@ argument: an output prefix such as results/PHILM_predict_test.
 
 from __future__ import annotations
 
-import argparse
 import math
-from decimal import Decimal, DivisionByZero, InvalidOperation, getcontext
+from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Iterable, List
-
-
-getcontext().prec = 50
 
 
 def load_first_column(path: Path) -> List[float]:
@@ -55,53 +51,43 @@ def percent(count: int, total: int) -> str:
     if total == 0:
         return "nan"
     try:
-        result = (Decimal(count) / Decimal(total)) * Decimal(100)
+        with localcontext() as ctx:
+            ctx.prec = 50
+            result = (Decimal(count) / Decimal(total)) * Decimal(100)
+            return format(result.quantize(Decimal("0.00000000000000000001")), "f")
     except (DivisionByZero, InvalidOperation):
         return "nan"
-    return format(result.quantize(Decimal("0.00000000000000000001")), "f")
 
 
 def top_mean(values: List[float], n: int) -> str:
     return format_number(mean(sorted(values, reverse=True)[:n]))
 
 
-def summarize_metric(path: Path, display_name: str, count_name: str, threshold: float) -> None:
+def summarize_metric(path: Path, display_name: str, count_name: str, threshold: float, out) -> None:
     values = load_first_column(path)
     count = sum(1 for value in values if value > threshold)
     total = len(values)
 
-    print(f"Mean {display_name}: {format_number(mean(values))}")
-    print(f"No. of {count_name} > {threshold:g}: {count}")
-    print(f"Perc of {count_name} > {threshold:g}: {percent(count, total)}")
-    print(f"Top 50 {count_name} mean: {top_mean(values, 50)}")
-    print(f"Top 20 {count_name} mean: {top_mean(values, 20)}")
-    print(f"Top 10 {count_name} mean: {top_mean(values, 10)}")
+    print(f"Mean {display_name}: {format_number(mean(values))}", file=out)
+    print(f"No. of {count_name} > {threshold:g}: {count}", file=out)
+    print(f"Perc of {count_name} > {threshold:g}: {percent(count, total)}", file=out)
+    print(f"Top 50 {count_name} mean: {top_mean(values, 50)}", file=out)
+    print(f"Top 20 {count_name} mean: {top_mean(values, 20)}", file=out)
+    print(f"Top 10 {count_name} mean: {top_mean(values, 10)}", file=out)
 
 
-def summarize_group(prefix: Path, suffix: str) -> None:
-    summarize_metric(Path(f"{prefix}_pcc{suffix}.tsv"), "PCC", "pcc", 0.8)
-    print("-----------------------------------")
-    summarize_metric(Path(f"{prefix}_cos_sim{suffix}.tsv"), "Cos Sim", "cos_sim", 0.8)
-    print("-----------------------------------")
-    summarize_metric(Path(f"{prefix}_r2{suffix}.tsv"), "R2", "R2", 0.6)
+def summarize_group(prefix: Path, suffix: str, out) -> None:
+    summarize_metric(Path(f"{prefix}_pcc{suffix}.tsv"), "PCC", "pcc", 0.8, out)
+    print("-----------------------------------", file=out)
+    summarize_metric(Path(f"{prefix}_cos_sim{suffix}.tsv"), "Cos Sim", "cos_sim", 0.8, out)
+    print("-----------------------------------", file=out)
+    summarize_metric(Path(f"{prefix}_r2{suffix}.tsv"), "R2", "R2", 0.6, out)
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Summarize PHILM metrics.")
-    parser.add_argument("prefix", help="Output prefix, e.g. results/PHILM_predict_test")
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = parse_args()
-    prefix = Path(args.prefix)
-
-    print("#############feature-wise metrics#############")
-    summarize_group(prefix, "_ft")
-    print("")
-    print("#############sample-wise metrics#############")
-    summarize_group(prefix, "")
-
-
-if __name__ == "__main__":
-    main()
+def summarize(prefix, out=None):
+    prefix = Path(prefix)
+    print("#############feature-wise metrics#############", file=out)
+    summarize_group(prefix, "_ft", out)
+    print("", file=out)
+    print("#############sample-wise metrics#############", file=out)
+    summarize_group(prefix, "", out)

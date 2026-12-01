@@ -17,8 +17,7 @@ By default, the script:
     - writes normalized relative-abundance matrices with the suffix "_no_clr.tsv"
 """
 
-import argparse
-import os
+import csv
 from pathlib import Path
 
 import numpy as np
@@ -28,90 +27,33 @@ import pandas as pd
 PSEUDOCOUNT = 1e-10
 
 
-def parse_args():
-    parser = argparse.ArgumentParser(
-        description=(
-            "Split paired bacterial/archaeal and phage abundance profiles "
-            "into train, validation, and test sets."
-        )
-    )
-
-    parser.add_argument(
-        "-b",
-        "--bact-arc",
-        required=True,
-        help="Input bacterial/archaeal profile table. Rows are taxa and columns are samples.",
-    )
-    parser.add_argument(
-        "-p",
-        "--phage",
-        required=True,
-        help="Input phage profile table. Rows are taxa and columns are samples.",
-    )
-    parser.add_argument(
-        "-o",
-        "--outdir",
-        required=True,
-        help="Output directory for the split matrices and sample/feature name files.",
-    )
-    parser.add_argument(
-        "--threshold",
-        type=float,
-        default=None,
-        help=(
-            "Optional abundance cutoff. Values below this cutoff are set to zero "
-            "before removing all-zero features."
-        ),
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=777,
-        help="Random seed used to shuffle samples before splitting. Default: 777.",
-    )
-    parser.add_argument(
-        "--train-ratio",
-        type=float,
-        default=0.8,
-        help="Fraction of samples assigned to the training set. Default: 0.8.",
-    )
-    parser.add_argument(
-        "--val-ratio",
-        type=float,
-        default=0.1,
-        help="Fraction of samples assigned to the validation set. Default: 0.1.",
-    )
-    parser.add_argument(
-        "--transform",
-        choices=["log2", "clr", "none"],
-        default="log2",
-        help=(
-            "Transformation applied to normalized profiles before writing "
-            "Bact_arc_train.tsv, Phage_train.tsv, etc. "
-            "Default: log2, matching the original script."
-        ),
-    )
-
-    return parser.parse_args()
-
-
-def validate_args(args):
-    if args.threshold is not None and args.threshold < 0:
+def validate_options(threshold, train_ratio, val_ratio):
+    if threshold is not None and (not np.isfinite(threshold) or threshold < 0):
         raise ValueError("--threshold must be non-negative.")
 
-    if not 0 < args.train_ratio < 1:
+    if not 0 < train_ratio < 1:
         raise ValueError("--train-ratio must be between 0 and 1.")
 
-    if not 0 <= args.val_ratio < 1:
+    if not 0 <= val_ratio < 1:
         raise ValueError("--val-ratio must be between 0 and 1.")
 
-    if args.train_ratio + args.val_ratio >= 1:
+    if train_ratio + val_ratio >= 1:
         raise ValueError("--train-ratio + --val-ratio must be less than 1.")
 
 
 def read_profile(path):
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        header = next((row for row in csv.reader(handle, delimiter="\t") if row), [])
+    sample_ids = header[1:]
+    if not sample_ids or "" in sample_ids or len(set(sample_ids)) != len(sample_ids):
+        raise ValueError(f"{path} must contain unique, nonempty sample IDs in its header.")
     df = pd.read_table(path, sep="\t", index_col=0)
     df = df.apply(pd.to_numeric)
+    if not df.index.is_unique:
+        raise ValueError(f"Duplicate feature names in {path}.")
+    values = df.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError(f"{path} must contain finite, non-negative abundance values.")
     return df
 
 
@@ -201,9 +143,10 @@ def run_split(
     train_ratio=0.8,
     val_ratio=0.1,
     transform="log2",
+    require_nonempty=False,
 ):
+    validate_options(threshold, train_ratio, val_ratio)
     outdir = Path(outdir)
-    os.makedirs(outdir, exist_ok=True)
 
     # Input format: rows are taxa/features and columns are samples.
     bact_arc_df = read_profile(bact_arc_table)
@@ -235,6 +178,12 @@ def run_split(
         val_ratio=val_ratio,
         seed=seed,
     )
+
+    if require_nonempty and min(len(train_samples), len(val_samples), len(test_samples)) == 0:
+        raise ValueError("Training, validation, and test sets need at least one sample each. "
+                         "Check sample overlap or adjust the split ratios.")
+    if bact_arc_df.empty:
+        raise ValueError("No bacterial/archaeal features remained after filtering.")
 
     print(
         f"Number of samples: train={len(train_samples)}, "
@@ -280,6 +229,8 @@ def run_split(
         phage_test_transformed.shape,
     )
 
+    outdir.mkdir(parents=True, exist_ok=True)
+
     # Transformed matrices for PHILM model input.
     write_table(bact_arc_train_transformed, outdir / "Bact_arc_train.tsv")
     write_table(bact_arc_val_transformed, outdir / "Bact_arc_val.tsv")
@@ -307,22 +258,3 @@ def run_split(
     write_list(test_samples, outdir / "test_samples.txt")
 
     print(f"Finished writing split data to: {outdir}")
-
-
-def main():
-    args = parse_args()
-    validate_args(args)
-
-    run_split(
-        bact_arc_table=args.bact_arc,
-        phage_table=args.phage,
-        outdir=args.outdir,
-        threshold=args.threshold,
-        seed=args.seed,
-        train_ratio=args.train_ratio,
-        val_ratio=args.val_ratio,
-        transform=args.transform,
-    )
-
-if __name__ == "__main__":
-    main()

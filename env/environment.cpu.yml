@@ -1,17 +1,12 @@
 name: PHILM-cpu
 channels:
-  - pytorch
   - conda-forge
+  - nodefaults
 dependencies:
   - python=3.12
   - pip
-  - numpy=1.26
-  - pandas=2.2
-  - scipy=1.14
-  - scikit-learn=1.5
-  - scikit-bio=0.6
-  - pyyaml=6.0
-  - optuna=4.0
-  - pytorch=2.4
-  - cpuonly
-  - torchdiffeq=0.2
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cpu
+      - torch==2.4.1+cpu
+      # Conda runs pip from this environment file's directory.
+      - ..

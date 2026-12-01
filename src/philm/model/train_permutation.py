@@ -1,34 +1,10 @@
 #!/usr/bin/env python
-"""
-Train one PHILM null-permutation model with fixed hyperparameters.
-
-This script is designed for HPC array jobs. Each run performs exactly one
-sample-label permutation by shuffling the rows of the input/phage profile X
-relative to the output/bacteria profile Y, then trains one MLP_NODE model using
-fixed hyperparameters from the config file.
-
-Run from the PHILM repo root, for example:
-
-  python model/train_permutation.py \
-      -c config/config_train_permutation.yaml \
-      --perm-id 17
-
-For a SLURM array, use something like:
-
-  python model/train_permutation.py \
-      -c config/config_train_permutation.yaml \
-      --perm-id ${SLURM_ARRAY_TASK_ID}
-
-The trained model can then be passed to your gradient-interaction inference
-script as --model-path.
-"""
+"""Train a fixed-hyperparameter sample-permutation null model."""
 
 from __future__ import annotations
 
-import argparse
 import os
 import random
-from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 import numpy as np
@@ -36,17 +12,9 @@ import pandas as pd
 import torch
 import yaml
 
-# When this script is placed in model/, this makes local imports robust.
-SCRIPT_DIR = Path(__file__).resolve().parent
-import sys
-sys.path.insert(0, str(SCRIPT_DIR))
-
-from .trainer import train_model  # noqa: E402
-
-
-def load_config(config_path: str) -> Dict:
-    with open(config_path, "r") as fh:
-        return yaml.safe_load(fh) or {}
+from .data_loader import read_training_tables
+from .trainer import train_model
+from .utils import choose_device
 
 
 def set_global_seed(seed: int) -> None:
@@ -55,12 +23,6 @@ def set_global_seed(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-
-
-def choose_device(device_arg: str) -> torch.device:
-    if device_arg == "auto":
-        return torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-    return torch.device(device_arg)
 
 
 def ensure_same_n_rows(x: pd.DataFrame, y: pd.DataFrame, x_name: str, y_name: str) -> None:
@@ -237,66 +199,30 @@ def save_params(
         yaml.safe_dump(out, fh, sort_keys=False)
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Train one fixed-hyperparameter PHILM permutation-null model."
-    )
-    parser.add_argument("-c", "--config", required=True, help="Permutation training config YAML.")
-    parser.add_argument(
-        "--perm-id",
-        type=int,
-        default=None,
-        help="Permutation ID. Overrides permutation.id in config. Use SLURM_ARRAY_TASK_ID here.",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=None,
-        help="Exact random seed. If omitted, seed = permutation.base_seed + perm_id.",
-    )
-    parser.add_argument(
-        "--device",
-        default=None,
-        help="auto, cpu, cuda, cuda:0, etc. Overrides runtime.device in config.",
-    )
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = parse_args()
-    config = load_config(args.config)
-
+def train_permutation(config, *, perm_id=None, seed=None, device=None):
     data_cfg = config["data"]
     model_cfg = config["model"]
     perm_cfg = config.get("permutation", {}) or {}
     runtime_cfg = config.get("runtime", {}) or {}
 
-    perm_id = args.perm_id
     if perm_id is None:
         perm_id = int(perm_cfg.get("id", 0))
 
-    if args.seed is not None:
-        seed = int(args.seed)
-    else:
-        seed = int(perm_cfg.get("base_seed", 19910728)) + int(perm_id)
+    if perm_id < 0:
+        raise ValueError("--perm-id must be non-negative.")
+    if seed is None:
+        seed = int(perm_cfg.get("base_seed", 19910728)) + perm_id
 
     set_global_seed(seed)
     rng = np.random.default_rng(seed)
 
-    device_arg = args.device or runtime_cfg.get("device", "auto")
-    device = choose_device(device_arg)
+    device = choose_device(device or runtime_cfg.get("device", "auto"))
 
     print(f"Using device: {device}", flush=True)
     print(f"Permutation ID: {perm_id}", flush=True)
     print(f"Seed: {seed}", flush=True)
 
-    train_X_data = pd.read_table(data_cfg["train_X"], header=None)
-    train_Y_data = pd.read_table(data_cfg["train_Y"], header=None)
-    val_X_data = pd.read_table(data_cfg["val_X"], header=None)
-    val_Y_data = pd.read_table(data_cfg["val_Y"], header=None)
-
-    ensure_same_n_rows(train_X_data, train_Y_data, "train_X", "train_Y")
-    ensure_same_n_rows(val_X_data, val_Y_data, "val_X", "val_Y")
+    train_X_data, train_Y_data, val_X_data, val_Y_data = read_training_tables(data_cfg)
 
     method = perm_cfg.get("method", "shuffle")
     avoid_self_pairs = bool(perm_cfg.get("avoid_self_pairs", True))
@@ -370,8 +296,4 @@ def main() -> None:
 
     print(f"Saved permutation parameters: {para_path}", flush=True)
     print("Done.", flush=True)
-
-
-if __name__ == "__main__":
-    main()
-
+    return model_path

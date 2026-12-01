@@ -16,54 +16,25 @@ Output columns:
 Optional phage-wise normalization can be applied after the interaction
 score matrix is computed, so it does not change the model input profiles.
 
-Run from the PHILM repo root, for example:
-
-  python scripts/infer_gradient_interactions.py \
-      --data-dir data \
-      --split train \
-      --model-path results/PHILM_best_model.pth \
-      --best-params results/PHILM_best_params.yaml \
-      --out results/PHILM_gradient_signed_interactions.train.tsv
-
-If you already have a merged config containing model.hidden_size, you can use:
-
-  python scripts/infer_gradient_interactions.py \
-      -c my_config_test.train.yaml \
-      --split train \
-      --out results/PHILM_gradient_signed_interactions.train.tsv
+Run philm interaction --data-dir data --results-dir results
 """
 
 from __future__ import annotations
 
-import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional
 
 import numpy as np
-import pandas as pd
 import torch
-import yaml
 
 
-# Allow running as: python scripts/infer_gradient_interactions.py from repo root.
-REPO_ROOT = Path(__file__).resolve().parents[1]
-MODEL_DIR = REPO_ROOT / "model"
-sys.path.insert(0, str(MODEL_DIR))
-
-from model import MLP_NODE  # noqa: E402
-from pathlib import Path
-
-def resolve_path(path):
-    return Path(path).expanduser().resolve()
-
-def load_yaml(path: Optional[str]) -> Dict:
-    if not path:
-        return {}
-    with open(path, "r") as fh:
-        loaded = yaml.safe_load(fh)
-    return loaded or {}
+from ..config import read_config
+from ..model.checkpoint import load_model
+from ..model.data_loader import read_matrix
+from ..model.model import MLP_NODE
+from ..model.utils import choose_device, empty_device_cache
 
 
 def read_names(path: str) -> List[str]:
@@ -71,6 +42,10 @@ def read_names(path: str) -> List[str]:
         names = [line.rstrip("\n") for line in fh]
     # Preserve names exactly except for final newline. Drop truly empty trailing lines.
     return [name for name in names if name != ""]
+
+
+def resolve_path(path):
+    return str(Path(path).expanduser().resolve())
 
 
 def get_from_config_data(config: Dict, split: str) -> Optional[str]:
@@ -106,47 +81,10 @@ def load_input_matrix(paths: Iterable[str]) -> np.ndarray:
     for path in paths:
         if not os.path.exists(path):
             raise FileNotFoundError(f"Input profile not found: {path}")
-        arr = pd.read_table(path, header=None).to_numpy(dtype=np.float32)
-        matrices.append(arr)
+        matrices.append(read_matrix(path).to_numpy(copy=False))
     if len(matrices) == 1:
         return matrices[0]
     return np.vstack(matrices)
-
-
-def choose_device(device_arg: str) -> torch.device:
-    if device_arg == "auto":
-        return torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-    return torch.device(device_arg)
-
-
-def load_model(
-    model_path: str,
-    input_dim: int,
-    output_dim: int,
-    hidden_size: int,
-    device: torch.device,
-) -> MLP_NODE:
-    model = MLP_NODE(
-        input_dim=input_dim,
-        hidden_size=hidden_size,
-        output_dim=output_dim,
-    )
-
-    try:
-        state = torch.load(model_path, map_location=device, weights_only=False)
-    except TypeError:
-        state = torch.load(model_path, map_location=device)
-
-    # This repo saves model.state_dict(), but support common wrappers too.
-    if isinstance(state, dict) and "state_dict" in state:
-        state = state["state_dict"]
-    if isinstance(state, dict) and any(k.startswith("module.") for k in state.keys()):
-        state = {k.replace("module.", "", 1): v for k, v in state.items()}
-
-    model.load_state_dict(state)
-    model.to(device)
-    model.eval()
-    return model
 
 
 def infer_signed_gradient_scores(
@@ -205,8 +143,7 @@ def infer_signed_gradient_scores(
             signed_sum[:, j] += attr.sum(dim=0)
 
         del xb, yb
-        if device.type == "cuda":
-            torch.cuda.empty_cache()
+        empty_device_cache(device)
 
         if progress_every > 0 and batch_idx % progress_every == 0:
             print(
@@ -362,86 +299,14 @@ def write_long_table(
     print(f"Wrote {written} interaction rows to: {out_path}", file=sys.stderr)
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Infer phage-bacteria signed scores using gradients from a trained PHILM model."
-    )
-
-    parser.add_argument("-c", "--config", default=None,
-                        help="Optional YAML config. Useful for model path, batch size, hidden_size, and data path.")
-    parser.add_argument("--best-params", default="results/PHILM_best_params.yaml",
-                        help="YAML containing hidden_size, usually results/PHILM_best_params.yaml.")
-    parser.add_argument("--model-path", default=None,
-                        help="Trained model state_dict path. Overrides config model.path.")
-    parser.add_argument("--hidden-size", type=int, default=None,
-                        help="Hidden size used during training. Overrides config/best-params.")
-
-    parser.add_argument("--data-dir", default="data", help="Data directory containing profile/name files.")
-    parser.add_argument("--split", default="train", choices=["train", "val", "validation", "test", "all"],
-                        help="Which normalized profile to use for attribution. Default: train.")
-    parser.add_argument("--input-profile", default=None,
-                        help="Optional explicit input profile path. If set, --split is ignored for the profile path.")
-    parser.add_argument("--use-no-clr", action="store_true",
-                        help="Use *_no_clr.tsv files when constructing profile path from --split.")
-
-    parser.add_argument("--input-prefix", default="Phage",
-                        help="Input profile prefix. Default: Phage.")
-    parser.add_argument("--output-prefix", default="Bact_arc",
-                        help="Output feature-name prefix. Default: Bact_arc.")
-    parser.add_argument("--input-feature-names", default=None,
-                        help="Input feature names. Default: data/Phage_feature_names.txt.")
-    parser.add_argument("--output-feature-names", default=None,
-                        help="Output feature names. Default: data/Bact_arc_feature_names.txt.")
-
-    parser.add_argument("--score-mode", default="gradient", choices=["gradient", "grad_x_input"],
-                        help="gradient = mean(dy_j/dx_i). grad_x_input = mean(x_i * dy_j/dx_i); Default: gradient.")
-    parser.add_argument("--phage-normalize", default="signed_zscore",
-                        choices=["signed_zscore", "abs_zscore_keep_sign", "none"],
-                        help=(
-                            "Normalize final interaction scores across bacteria separately for each phage. "
-                            "none = no normalization. signed_zscore = (score - phage_mean) / phage_std. "
-                            "abs_zscore_keep_sign = z-score abs(score) per phage, then restore original sign. "
-                            "Default: signed_zscore."
-                        ))
-    parser.add_argument("--phage-normalize-eps", type=float, default=1e-12,
-                        help="Small value used to avoid division by zero during phage-wise normalization. Default: 1e-12.")
-    parser.add_argument("--batch-size", type=int, default=None,
-                        help="Batch size for gradient inference. If omitted, uses config model.batch_size, otherwise 16.")
-    parser.add_argument("--device", default="auto",
-                        help="auto, cpu, cuda, cuda:0, etc. Default: auto.")
-
-    parser.add_argument("--out", default="results/PHILM_gradient_signed_interactions.tsv",
-                        help="Output TSV path.")
-    parser.add_argument("--sort-by", default="none", choices=["none", "abs", "signed"],
-                        help="Sort output rows. Use abs for strongest interactions first. Default: none.")
-    parser.add_argument("--rank-score", default="normalized", choices=["normalized", "raw"],
-                        help=(
-                            "Score column used for --sort-by, --top-n, and --min-abs-score. "
-                            "Default: normalized, which preserves the previous behavior when "
-                            "--phage-normalize is not none."
-                        ))
-    parser.add_argument("--top-n", type=int, default=None,
-                        help="Only write the top N rows after sorting, or first N rows if --sort-by none.")
-    parser.add_argument("--min-abs-score", type=float, default=None,
-                        help="Only write rows with abs(selected ranking score) >= this value.")
-    parser.add_argument("--no-header", action="store_true", help="Write output without a header line.")
-    parser.add_argument("--progress-every", type=int, default=1,
-                        help="Print progress every N batches to stderr. Use 0 to disable.")
-
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = parse_args()
-    config = load_yaml(args.config)
-    best_params = load_yaml(args.best_params) if args.best_params and os.path.exists(args.best_params) else {}
-
-    base_dir = REPO_ROOT
+def run_interaction(args):
+    config = read_config(args.config) if args.config else {}
+    best_params = read_config(args.best_params) if args.best_params else {}
     data_dir = resolve_path(args.data_dir)
 
     model_path = args.model_path or (config.get("model", {}) or {}).get("path")
     if model_path is None:
-        model_path = "results/PHILM_best_model.pth"
+        model_path = args.results_dir / "PHILM_best_model.pth"
     model_path = resolve_path(model_path)
 
     hidden_size = args.hidden_size
@@ -449,13 +314,6 @@ def main() -> None:
         hidden_size = (config.get("model", {}) or {}).get("hidden_size")
     if hidden_size is None:
         hidden_size = best_params.get("hidden_size")
-    if hidden_size is None:
-        raise ValueError(
-            "Could not determine hidden_size. Provide --hidden-size, use a config with model.hidden_size, "
-            "or provide --best-params results/PHILM_best_params.yaml."
-        )
-    hidden_size = int(hidden_size)
-
     batch_size = args.batch_size
     if batch_size is None:
         batch_size = (config.get("model", {}) or {}).get("batch_size", 16)
@@ -480,6 +338,26 @@ def main() -> None:
     input_feature_names = resolve_path(input_feature_names)
     output_feature_names = resolve_path(output_feature_names)
 
+    score_interactions(
+        model_path, input_paths, input_feature_names, output_feature_names,
+        resolve_path(args.out or args.results_dir / "PHILM_interactions.tsv"),
+        device=args.device or config.get("runtime", {}).get("device", "auto"),
+        hidden_size=hidden_size, batch_size=batch_size,
+        score_mode=args.score_mode, normalization=args.phage_normalize,
+        eps=args.phage_normalize_eps, progress_every=args.progress_every,
+        header=not args.no_header, sort_by=args.sort_by, top_n=args.top_n,
+        min_abs_score=args.min_abs_score, rank_score=args.rank_score,
+    )
+
+
+def score_interactions(
+    model_path, input_paths, input_feature_names, output_feature_names, out_path,
+    *, device="auto", hidden_size=None, batch_size=16, score_mode="gradient",
+    normalization="signed_zscore", eps=1e-12, progress_every=1, header=True,
+    sort_by="none", top_n=None, min_abs_score=None, rank_score="normalized",
+):
+    if batch_size < 1:
+        raise ValueError("--batch-size must be a positive integer.")
     input_names = read_names(input_feature_names)
     output_names = read_names(output_feature_names)
     X = load_input_matrix(input_paths)
@@ -489,18 +367,17 @@ def main() -> None:
             f"Input profile has {X.shape[1]} columns, but {input_feature_names} has {len(input_names)} names."
         )
 
-    device = choose_device(args.device)
+    device = choose_device(device)
     print(f"Using device: {device}", file=sys.stderr)
-    print(f"Input profile path(s): {', '.join(map(str, input_paths))}", file=sys.stderr)    
+    print(f"Input profile path(s): {', '.join(map(str, input_paths))}", file=sys.stderr)
     print(f"Input matrix shape: {X.shape[0]} samples x {X.shape[1]} features", file=sys.stderr)
     print(f"Output features: {len(output_names)}", file=sys.stderr)
     print(f"Model path: {model_path}", file=sys.stderr)
-    print(f"Hidden size: {hidden_size}", file=sys.stderr)
-    print(f"Score mode: {args.score_mode}", file=sys.stderr)
-    print(f"Phage-wise normalization: {args.phage_normalize}", file=sys.stderr)
+    print(f"Score mode: {score_mode}", file=sys.stderr)
+    print(f"Phage-wise normalization: {normalization}", file=sys.stderr)
 
     model = load_model(
-        model_path=model_path,
+        path=model_path,
         input_dim=X.shape[1],
         output_dim=len(output_names),
         hidden_size=hidden_size,
@@ -511,18 +388,17 @@ def main() -> None:
         model=model,
         X=X,
         batch_size=batch_size,
-        score_mode=args.score_mode,
+        score_mode=score_mode,
         device=device,
-        progress_every=args.progress_every,
+        progress_every=progress_every,
     )
 
     normalized_score = normalize_scores_by_phage(
         score=raw_score,
-        mode=args.phage_normalize,
-        eps=args.phage_normalize_eps,
+        mode=normalization,
+        eps=eps,
     )
 
-    out_path = resolve_path(args.out)
     write_long_table(
         raw_score=raw_score,
         normalized_score=normalized_score,
@@ -531,15 +407,9 @@ def main() -> None:
         out_path=out_path,
         input_col="phage",
         output_col="bacteria",
-        header=not args.no_header,
-        sort_by=args.sort_by,
-        top_n=args.top_n,
-        min_abs_score=args.min_abs_score,
-        rank_score=args.rank_score,
+        header=header,
+        sort_by=sort_by,
+        top_n=top_n,
+        min_abs_score=min_abs_score,
+        rank_score=rank_score,
     )
-
-
-if __name__ == "__main__":
-    main()
-
-

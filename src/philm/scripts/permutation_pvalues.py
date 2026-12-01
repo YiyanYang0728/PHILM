@@ -16,8 +16,6 @@ Adjustment:
 
 from __future__ import annotations
 
-import argparse
-import glob
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -29,38 +27,6 @@ import pandas as pd
 
 NORM_TOL = 1e-6
 NORM_FRAC = 0.99
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Compute pooled-per-phage permutation p-values for normalized_score."
-    )
-    parser.add_argument(
-        "--observed",
-        default="results/PHILM_gradient_signed_interactions.train.tsv",
-        help="Observed interaction TSV.",
-    )
-    parser.add_argument(
-        "--perm_glob",
-        default="results/permutation_null/perm_*/PHILM_perm_*.raw_gradient.tsv",
-        help="Glob pattern for permutation interaction TSV files. Quote this in the shell.",
-    )
-    parser.add_argument(
-        "--out",
-        default="results/PHILM_pvalues.tsv",
-        help="Output TSV path.",
-    )
-    parser.add_argument(
-        "--norm_mode",
-        choices=("auto", "force", "off"),
-        default="auto",
-        help=(
-            "How to handle normalized_score. off: use as-is; force: recompute "
-            "from raw_score per phage; auto: recompute only when normalized_score "
-            "appears to be a copy of raw_score."
-        ),
-    )
-    return parser.parse_args()
 
 
 def read_tsv(path: str, required_cols: Iterable[str]) -> pd.DataFrame:
@@ -162,25 +128,24 @@ def bh_adjust(pvalues: Iterable[float]) -> np.ndarray:
     return adjusted
 
 
-def main() -> None:
-    args = parse_args()
-
-    perm_files = sorted(glob.glob(args.perm_glob))
+def calculate_pvalues(observed, perm_files, out, *, norm_mode="auto", q_threshold=None):
     if not perm_files:
-        raise SystemExit(f"No permutation files matched: {args.perm_glob}")
+        raise ValueError("No permutation interaction files were provided.")
+    if q_threshold is not None and not 0 < q_threshold <= 1:
+        raise ValueError("--q-threshold must be greater than zero and at most one.")
     print(f"Found {len(perm_files)} permutation files.", file=sys.stderr)
 
     observed_required = ["phage", "bacteria", "normalized_score"]
-    if args.norm_mode != "off":
+    if norm_mode != "off":
         observed_required.append("raw_score")
-    obs = read_tsv(args.observed, observed_required)
+    obs = read_tsv(observed, observed_required)
 
-    if args.norm_mode == "auto":
+    if norm_mode == "auto":
         status = "MISSING -> recomputing from raw" if norm_is_missing(obs) else "present -> using as-is"
         print(f"Observed normalization: {status}", file=sys.stderr)
-    obs = apply_norm(obs, args.norm_mode, "observed")
+    obs = apply_norm(obs, norm_mode, "observed")
 
-    null_sorted = build_null(perm_files, args.norm_mode)
+    null_sorted = build_null(perm_files, norm_mode)
 
     result = obs[["phage", "bacteria", "normalized_score"]].copy()
     result["pval_normalized_score"] = [
@@ -192,7 +157,7 @@ def main() -> None:
         len(null_sorted.get(str(phage), [])) for phage in result["phage"]
     ]
 
-    out_path = Path(args.out)
+    out_path = Path(out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(out_path, sep="\t", index=False)
 
@@ -204,6 +169,8 @@ def main() -> None:
         file=sys.stderr,
     )
 
-
-if __name__ == "__main__":
-    main()
+    if q_threshold is not None:
+        filtered_path = out_path.with_name(f"{out_path.stem}.filtered{out_path.suffix}")
+        columns = ["phage", "bacteria", "normalized_score", "padj_BH_normalized_score"]
+        result.loc[qvals.lt(q_threshold), columns].to_csv(filtered_path, sep="\t", index=False)
+        print(f"Wrote pairs with q < {q_threshold:g} to {filtered_path}", file=sys.stderr)

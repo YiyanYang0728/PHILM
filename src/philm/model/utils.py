@@ -4,16 +4,32 @@ import numpy as np
 from scipy.stats import pearsonr
 from sklearn.linear_model import LinearRegression
 
-# Device configuration
-if torch.cuda.is_available():
-    device = torch.device(0)  # Use GPU 0
-else:
-    device = torch.device('cpu')     # Fallback to CPU
+def choose_device(device_arg='auto'):
+    if device_arg != 'auto':
+        device = torch.device(device_arg)
+        if device.type == 'cuda' and not torch.cuda.is_available():
+            raise ValueError("CUDA is unavailable. Check the PyTorch build, driver, and GPU allocation.")
+        if device.type == 'mps' and not torch.backends.mps.is_available():
+            raise ValueError("MPS is unavailable. Use a supported Apple Metal device or select CPU.")
+        return device
+    if torch.cuda.is_available():
+        return torch.device('cuda:0')
+    if getattr(torch.backends, 'mps', None) is not None and torch.backends.mps.is_available():
+        return torch.device('mps')
+    return torch.device('cpu')
+
+
+def empty_device_cache(device):
+    if device.type == 'cuda':
+        torch.cuda.empty_cache()
+    elif device.type == 'mps' and hasattr(torch, 'mps'):
+        torch.mps.empty_cache()
+
 
 def _get_ranks(x):
     tmp = x.argsort()
-    ranks = torch.zeros_like(tmp).to(device)
-    ranks[tmp] = torch.arange(len(x)).to(device)
+    ranks = torch.zeros_like(tmp)
+    ranks[tmp] = torch.arange(len(x), device=x.device)
     return ranks
 
 def spearman_corr(x, y):
@@ -24,7 +40,7 @@ def spearman_corr(x, y):
     """
     x_rank = _get_ranks(x)
     y_rank = _get_ranks(y)
-    
+
     n = x.size(0)
     upper = 6 * torch.sum((x_rank - y_rank).pow(2))
     down = n * (n ** 2 - 1.0)
@@ -38,12 +54,11 @@ def spearman_corr_list(pred, true):
             y = true[i]
             corr_i = spearman_corr(x, y)
             corr_list.append(corr_i)
-    corr_list = torch.tensor(corr_list, device=device)
-    return corr_list
+    return torch.stack(corr_list)
 
 def bc_sim_list(pred, true):
-    numerator = torch.sum(torch.abs(pred - true), dim=1).to(device)
-    denominator = torch.sum(pred + true, dim=1).to(device)
+    numerator = torch.sum(torch.abs(pred - true), dim=1)
+    denominator = torch.sum(pred + true, dim=1)
     bc_sim = 1 - numerator / denominator
     return bc_sim
 
@@ -53,7 +68,7 @@ def rsquared_list(pred, true):
     true = true.cpu().numpy()
     n_samples = pred.shape[0]
     r2_scores = np.zeros(n_samples)
-    
+
     for i in range(n_samples):
         r2_scores[i] = r2_score(true[i], pred[i])
     return r2_scores
@@ -63,6 +78,8 @@ def cos_sim_list(pred, true):
     return cos_sim_lst
 
 def pearson_corr_list(pred, true):
+    if pred.shape[1] < 2:
+        return [float("nan")] * pred.shape[0]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     pcc_list = []
@@ -72,6 +89,8 @@ def pearson_corr_list(pred, true):
     return pcc_list
 
 def r2score_list(pred, true):
+    if pred.shape[1] < 2:
+        return [float("nan")] * pred.shape[0]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     r2_list = []
@@ -89,6 +108,8 @@ def ft_cos_sim_list(pred, true):
     return cos_sim_lst
 
 def ft_pearson_corr_list(pred, true):
+    if pred.shape[0] < 2:
+        return [float("nan")] * pred.shape[1]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     pcc_list = []
@@ -98,6 +119,8 @@ def ft_pearson_corr_list(pred, true):
     return pcc_list
 
 def ft_r2score_list(pred, true):
+    if pred.shape[0] < 2:
+        return [float("nan")] * pred.shape[1]
     pred = pred.cpu().numpy()
     true = true.cpu().numpy()
     r2_list = []
