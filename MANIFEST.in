@@ -2,4 +2,5 @@ include README.md
 include LICENSE
 recursive-include src/philm/config *.yaml *.yml
 recursive-include img *.png *.jpg *.jpeg *.svg
-recursive-include env *.txt
+recursive-include env *.txt *.yaml *.yml
+include docs/index.md
